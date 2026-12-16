@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 import yaml
 
-from . import bridge, colormaps, fields, handlers, legend, node_groups, render_layers, river_curves, runner
+from . import bridge, colormaps, fields, handlers, legend, node_groups, outputs, render_layers, river_curves, runner
 from . import params as P
 from .ll_core import LandscapeModel
 from .ll_core.models import jsonable
@@ -506,11 +506,60 @@ class LEMLAB_OT_color_by(bpy.types.Operator):
         tm = ob.modifiers.get(node_groups.TERRAIN_GROUP) if ob else None
         if tm is None:
             return {"CANCELLED"}
-        for s in P.input_sockets(tm.node_group):
-            if s.name == "Color By":
-                P.set_modifier_input(tm, s.identifier, self.mode)
+        for attempt in range(2):
+            try:
+                for s in P.input_sockets(tm.node_group):
+                    if s.name == "Color By":
+                        P.set_modifier_input(tm, s.identifier, self.mode)
+                break
+            except TypeError:  # group made by an older version: no such mode yet
+                if attempt:
+                    self.report({"ERROR"}, f"Color By has no mode {self.mode!r}")
+                    return {"CANCELLED"}
+                node_groups.ensure_terrain_group()
+                node_groups.ensure_material()
         ob.update_tag()
         return {"FINISHED"}
+
+
+_MODE_ITEMS: list = []  # kept alive: Blender needs dynamic enum items to persist
+
+
+def available_modes(ob) -> list:
+    """(mode, kind) pairs this landscape can show: elevation, used input maps, cached outputs."""
+    mm = model_modifier(ob)
+    values = P.values_from_modifier(mm) if mm is not None else {}
+    out = [("Elevation", "elevation")]
+    out += [(f.color_mode, "input") for f in (P.active_fields(values) if values else P.FIELDS_SPEC)]
+    out += [(o.color_mode, "output") for o in outputs.present(ob)]
+    return out
+
+
+def _mode_items(self, context):
+    ob = landscape(context)
+    global _MODE_ITEMS
+    items, n = [], 0
+    for mode, kind in (available_modes(ob) if ob else [("Elevation", "elevation")]):
+        d = P.DISPLAY_BY_MODE.get(mode)
+        desc = "Elevation (m)" if d is None else (f"Model output: {d.description}" if kind == "output"
+                                                  else f"Input map ({d.units})")
+        icon = {"elevation": "RNDCURVE", "input": "MODIFIER", "output": "GRAPH"}[kind]
+        items.append((mode, mode, desc, icon, n))
+        n += 1
+    _MODE_ITEMS = items
+    return items
+
+
+class LEMLAB_OT_color_by_menu(bpy.types.Operator):
+    """Colour the terrain by elevation, an input map, or a model output of this run"""
+
+    bl_idname = "lemlab.color_by_menu"
+    bl_label = "Color By"
+    bl_options = {"REGISTER", "UNDO"}
+    mode: bpy.props.EnumProperty(name="Color By", items=_mode_items)
+
+    def execute(self, context):
+        return bpy.ops.lemlab.color_by(mode=self.mode)
 
 
 # ---------------------------------------------------------------- panel
@@ -663,10 +712,25 @@ class LEMLAB_PT_colors(bpy.types.Panel):
         layout = self.layout
         ob = landscape(context)
         tm = ob.modifiers.get(node_groups.TERRAIN_GROUP)
-        col = layout.column()
-        col.use_property_split = True
-        draw_input(col, tm, "Color By")
-        target = colormaps.MODE_TO_TARGET.get(legend.color_mode(ob), "Elevation")
+        mode = legend.color_mode(ob)
+        row = layout.row(align=True)
+        row.label(text="Color By")
+        row.operator_menu_enum(LEMLAB_OT_color_by_menu.bl_idname, "mode", text=mode)
+        d = P.DISPLAY_BY_MODE.get(mode)
+        if d is not None and P.is_output(d):
+            info = layout.column(align=True)
+            rng = outputs.ranges(ob).get(d.key)
+            if rng is None:
+                info.label(text="Not in this run's cache", icon="ERROR")
+            else:
+                scale = {"log": "log scale", "diverging": "centred on 0"}.get(d.mapping, "linear")
+                how = "fixed" if d.fixed else (f"{d.clip[0]:g}–{d.clip[1]:g}th percentile, whole run"
+                                               if tuple(d.clip) != (0.0, 100.0) else "full range, whole run")
+                info.label(text=f"{rng[0]:.3g} – {rng[1]:.3g} {d.units}  ({scale})", icon="GRAPH")
+                info.label(text=f"Range: {how}")
+        elif mode not in [m for m, _ in available_modes(ob)]:
+            layout.label(text=f"{mode} is not available for this run", icon="ERROR")
+        target = colormaps.MODE_TO_TARGET.get(mode, "Elevation")
         group = colormaps.find_group(target)
         node = colormaps.ramp_node(group)
         box = layout.box()
@@ -896,6 +960,7 @@ CLASSES = (
     LEMLAB_OT_colormap_preset,
     LEMLAB_OT_colormap_reverse,
     LEMLAB_OT_color_by,
+    LEMLAB_OT_color_by_menu,
     LEMLAB_OT_exr_setup,
     LEMLAB_OT_exr_remove,
     LEMLAB_OT_exr_render,

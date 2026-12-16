@@ -13,7 +13,9 @@ import os
 import bpy
 from bpy.app.handlers import persistent
 
-from . import river_curves
+import numpy as np
+
+from . import outputs, river_curves
 from .bridge import write_attributes
 from .ll_core import FrameReader
 
@@ -36,8 +38,21 @@ def get_reader(path: str) -> FrameReader:
 def forget(path: str | None = None) -> None:
     if path is None:
         _READERS.clear()
+        outputs.forget()
     else:
         _READERS.pop(os.path.normpath(path), None)
+        outputs.forget(os.path.normpath(path))
+
+
+def _core_mask(ob, n: int):
+    """Core (interior) nodes from the mesh's ll_node_status attribute (None = all nodes)."""
+    a = ob.data.attributes.get("ll_node_status")
+    if a is None or len(a.data) != n:
+        return None
+    st = np.empty(n, dtype=np.int32)
+    a.data.foreach_get("value", st)
+    core = st == 0
+    return core if core.any() else None
 
 
 def format_time(t: float) -> str:
@@ -62,7 +77,10 @@ def apply_frame(ob, frame: int) -> bool:
     if r.frames_written == 0 or len(ob.data.vertices) != r.n_nodes:
         return False
     i = frame_index(ob, frame, r.frames_written)
-    write_attributes(ob.data, {f: r.read(f, i) for f in r.fields})
+    core = _core_mask(ob, r.n_nodes)
+    run_ranges = outputs.update(ob, r, path, core)
+    write_attributes(ob.data, {**{f: r.read(f, i) for f in r.fields},
+                               **outputs.frame_attributes(r, i, run_ranges)})
     ob.data.update()
     t = r.times[i]
     ob["ll_frame_index"] = i

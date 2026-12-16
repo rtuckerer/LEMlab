@@ -21,7 +21,7 @@ rivers.py  River networks (Strahler-ordered segments) and smoothed Bézier
 
 from .cache import FrameReader, FrameWriter, frame_times
 from .models import MODELS, TOOLKIT_VERSION, FluvialHillslopeModel, LandscapeModel, ToolkitModel
-from .processes import PROCESSES, ROLES, FieldInfo, Process, ProcessParam, register
+from .processes import PROCESSES, ROLES, FieldInfo, OutputInfo, Process, ProcessParam, register
 from .rivers import RiverSettings, build_rivers
 
 __all__ = [
@@ -34,6 +34,7 @@ __all__ = [
     "PROCESSES",
     "ROLES",
     "FieldInfo",
+    "OutputInfo",
     "Process",
     "ProcessParam",
     "register",

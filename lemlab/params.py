@@ -23,8 +23,9 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from .ll_core.models import hex_grid_params, raster_grid_params
+from .ll_core.models import LandscapeModel, hex_grid_params, raster_grid_params
 from .ll_core.processes import LAYERS, NONE, PROCESSES, ROLES, check_compatible, processes_for
+from .palettes import linear_stops
 
 SPEC_VERSION = 11
 MAX_NODES = 250_000  # performance cap: rows * columns
@@ -226,6 +227,85 @@ FIELDS_SPEC = FIELDS_SPEC + _process_fields()
 FIELD_BY_KEY = {f.key: f for f in FIELDS_SPEC}
 
 
+# ---------------------------------------------------------------- model outputs
+@dataclass(frozen=True)
+class Output:
+    """A cached model output that can colour the terrain (Color By).
+
+    Has the same display attributes as ``Field`` (key, label, units, title,
+    color_mode, norm_attr, colormap, colors), so materials, colour bars and
+    presets treat both alike. ``norm_attr`` is written per frame by
+    outputs.py, scaled to the whole run's range.
+    """
+    key: str
+    label: str
+    units: str
+    title: str
+    color_mode: str
+    norm_attr: str
+    colormap: str
+    colors: tuple
+    field: str  # cached grid field
+    scale: float
+    mapping: str
+    clip: tuple
+    fixed: tuple | None
+    description: str
+    processes: tuple = ()  # Process KEYs that produce it ("" tuple = every model)
+
+
+def _output(info, processes=()) -> Output:
+    title = f"{info.label} ({info.units})" if info.units not in ("", "-") else info.label
+    if info.mapping == "log":
+        title += ", log scale"
+    return Output(info.key, info.label, info.units, title, info.label, f"ll_{info.key}_norm",
+                  f"LL {info.label} Colormap", linear_stops(info.palette, info.reverse), info.field,
+                  info.scale, info.mapping, tuple(info.clip), info.fixed, info.description, tuple(processes))
+
+
+def _outputs() -> tuple[Output, ...]:
+    out = {o.key: _output(o) for o in LandscapeModel.BASE_OUTPUTS}
+    makers: dict[str, list] = {}
+    infos = {}
+    for cls in PROCESSES.values():
+        for o in cls.OUTPUTS:
+            if o.key in out:
+                raise ValueError(f"LEMlab: output key {o.key!r} is already a base output")
+            prev = infos.setdefault(o.key, o)
+            if prev != o:
+                raise ValueError(f"LEMlab: output {o.key!r} is declared differently by two processes")
+            makers.setdefault(o.key, []).append(cls.KEY)
+    for k, o in infos.items():
+        out[k] = _output(o, makers[k])
+    return tuple(out.values())
+
+
+OUTPUTS_SPEC: tuple[Output, ...] = _outputs()
+OUTPUT_BY_KEY = {o.key: o for o in OUTPUTS_SPEC}
+
+#: Everything Color By can show besides elevation: input maps, then outputs.
+#: Index in this tuple + 1 = the colour-mode number stored by LL Terrain.
+DISPLAYS = FIELDS_SPEC + OUTPUTS_SPEC
+DISPLAY_BY_MODE = {d.color_mode: d for d in DISPLAYS}
+MODE_INDEX = {"Elevation": 0, **{d.color_mode: k for k, d in enumerate(DISPLAYS, start=1)}}
+for _attr in ("key", "color_mode", "label", "norm_attr"):
+    _seen = [getattr(d, _attr) for d in DISPLAYS]
+    _dups = sorted({x for x in _seen if _seen.count(x) > 1})
+    if _dups:
+        raise ValueError(f"LEMlab: duplicate display {_attr}(s) {_dups} between fields and outputs")
+
+
+def is_output(d) -> bool:
+    return isinstance(d, Output)
+
+
+def output_active(o: Output, v: dict) -> bool:
+    """True if the selected processes produce output ``o``."""
+    if not o.processes:
+        return True
+    return any(active_process(v, PROCESSES[k].ROLE) is PROCESSES[k] for k in o.processes)
+
+
 def _sig(*parts) -> str:
     return hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:8]
 
@@ -233,8 +313,8 @@ def _sig(*parts) -> str:
 #: Changes whenever the registry adds/removes inputs or fields, so node groups
 #: built from them rebuild themselves (modifier values are kept by name).
 SPEC_STAMP = f"{SPEC_VERSION}:" + _sig(*((q.name, q.kind, q.items, q.panel) for q in SPEC))
-FIELDS_SIG = _sig(*((f.key, f.color_mode, f.factor_attr, f.value_attr) for f in FIELDS_SPEC))
-FIELD_BY_MODE = {f.color_mode: f for f in FIELDS_SPEC}
+FIELDS_SIG = _sig(*((f.key, f.color_mode, f.factor_attr, f.value_attr) for f in FIELDS_SPEC),
+                  *((o.key, o.color_mode, o.norm_attr) for o in OUTPUTS_SPEC))
 
 # Backwards-compatible names (v0.6)
 UPLIFT_FACTOR_ATTR = FIELD_BY_KEY["uplift"].factor_attr

@@ -1,4 +1,4 @@
-# LEMlab for Blender (v0.11.0)
+# LEMlab for Blender (v0.12.0)
 
 **LEMlab** builds landscape evolution models (LEMs) from components of
 [Landlab](https://landlab.csdms.io), runs them from Blender and plays them back as an animation:
@@ -115,17 +115,47 @@ row forms a cliff around the grid. Hiding a wall deletes that row from the *disp
 
 ## Colors (Sidebar > LEMlab > Colors)
 
-Shows the colour ramp of whatever **Color By** currently displays, editable in place
-(add/remove stops, pick colours, change interpolation), plus:
+**Color By** (dropdown at the top) lists only what this landscape can show:
+
+* **Elevation**;
+* **input maps** the selected processes use (Uplift Rate, Erodibility K, Plucking Coefficient…);
+* **model outputs** in this run's cache:
+
+| Output | Units | Scale | Produced by |
+|---|---|---|---|
+| Erosion Rate | mm/yr | diverging around 0: red = net erosion, blue = net deposition | every model |
+| Drainage Area | km² | log | every model |
+| Slope | m/m | linear | every model |
+| Soil Thickness | m | linear | Gravel-Bedrock, Soil Creep (gravel in channels, soil on slopes) |
+| Bedrock Exposure | 0–1 | fixed 0–1: 0 = buried in gravel, 1 = bare rock | Gravel-Bedrock |
+| Bedload Flux | m³/yr | log | Gravel-Bedrock |
+| Soil Production | mm/yr | linear | Soil Creep |
+
+**An output's colour scale spans the whole run**, so a colour means the same value in every
+frame. For each frame LEMlab takes the 1st–99th percentile of interior-node values (log
+outputs: of positive values, after the log), and the run range is the lowest and highest of
+those. Bedload Flux uses the 5th–100th percentile, Drainage Area the full range, Bedrock
+Exposure a fixed 0–1. While a run is going the range grows with it, as elevation's does.
+The panel shows the range and how it was set. The colour bar gets matching ticks: decades
+for log outputs, and 0 always marked on diverging ones. The blue river overlay is off for
+outputs, since they show channels themselves.
+
+How it works: during playback LEMlab writes `ll_<key>_norm` (the frame's values mapped into
+the run range, 0–1) for every output. *LL Terrain* packs all display values four to a colour
+attribute (`ll_disp_0`, `ll_disp_1`…), because a GPU shader can read only about 15 mesh
+attributes; the material unpacks the one Color By selects.
+
+The colours panel shows the colour ramp of whatever **Color By** currently displays, editable
+in place (add/remove stops, pick colours, change interpolation), plus:
 
 * **Presets**: Viridis, Inferno, Magma, Plasma, Cividis (perceptually uniform), Terrain, Earth,
   Greens, Blues, Greys, Blue-White-Red (diverging). Preset colours are converted from sRGB to
   Blender's linear colour space, so they display as published with the Standard view transform.
 * **Reverse**: flips the ramp end to end.
 
-Each map's colours live in one shader group (*LL Colormap* for elevation, *LL Uplift /
-Erodibility / Diffusivity Colormap*), shared by the terrain material and the colour bar, so
-both always match. The add-on never overwrites your edits to these groups.
+Each map's colours live in one shader group (*LL Colormap* for elevation, *LL <name>
+Colormap* for every input map and output), shared by the terrain material and the colour
+bar, so both always match. The add-on never overwrites your edits to these groups.
 
 ---
 
@@ -376,8 +406,8 @@ instead, and Run reports the same message.
 
 **Extra fields cached per frame** (when the process is active): `soil__depth` (m; sediment in
 channels, soil on hillslopes), `bedrock__exposure_fraction` (0–1), `bedload_sediment__volume_outflux`
-(m³/yr) and `soil_production__rate` (m/yr). They are mesh attributes like the others; display
-options for them come next.
+(m³/yr) and `soil_production__rate` (m/yr). They are mesh attributes like the others, and
+Color By can show each of them (see *Colors*).
 
 **Run time.** Gravel-Bedrock is explicit: it takes as many internal sub-steps as needed for
 stability, often hundreds per model time step, and more when rivers move more gravel (higher
@@ -428,7 +458,7 @@ maps, Color By modes, colour bars, EXR layers, the run configuration and the cac
 
 ```python
 from landlab.components import SomeEroder
-from .processes import FieldInfo, Process, ProcessParam, register
+from .processes import FieldInfo, OutputInfo, Process, ProcessParam, register
 
 @register
 class MyEroder(Process):
@@ -439,6 +469,10 @@ class MyEroder(Process):
     REQUIRES = ("drainage_area",)    # grid fields it needs (checked at Run)
     PROVIDES = ()                    # grid fields it creates for later processes
     CACHE_FIELDS = {"sediment__thickness": "m"}   # extra per-frame outputs
+    OUTPUTS = (                                   # ...and how Color By shows them
+        OutputInfo("sediment__thickness", "sed", "Sediment Thickness", "m",
+                   mapping="linear", palette="Earth", reverse=True),
+    )
     PARAMS = (
         #            landlab kwarg, UI key, label (UI units), default (UI units), UI -> SI
         ProcessParam("K", "my_K", "Rock Erodibility (1e-5/yr)", 2.0, si=1e-5, max=1e5,
@@ -457,8 +491,14 @@ class MyEroder(Process):
         self.eroder.run_one_step(dt)
 ```
 
-Then bump `SPEC_VERSION` in `params.py` and reload the add-on. Existing modifiers keep their
-values; the new process appears in the menu.
+Then reload the add-on. Node groups notice the new inputs, fields and outputs and rebuild
+themselves; existing modifiers keep their values, and the new process appears in the menu.
+
+`OutputInfo(field, key, label, units, scale=1, mapping="linear"|"log"|"diverging",
+palette=<preset>, reverse=False, clip=(1, 99), fixed=None)`: `scale` converts the field's
+units to the displayed ones (e.g. 1e3 for m/yr to mm/yr), `clip` sets the percentiles used for
+the run range, `fixed` replaces it (e.g. (0, 1) for a fraction). Two processes may declare the
+same output (as Gravel-Bedrock and Soil Creep share Soil Thickness) if the declarations match.
 
 Rules the registry enforces:
 

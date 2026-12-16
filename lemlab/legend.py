@@ -34,6 +34,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from . import node_groups as NG
+from . import outputs as OUT
 from . import params as P
 
 COLLECTION = "LL Legend"
@@ -206,12 +207,40 @@ def render_layer_modes(ob) -> dict:
     return out
 
 
+def _build_output_colorbar(ob, o, coll, prefix, fr) -> None:
+    """Colour bar for a model output: the run-wide range, linear / log / diverging ticks."""
+    st = ob.lemlab_legend
+    L, s, u, x1, y, rng, ink = (fr[k] for k in ("L", "s", "u", "x1", "y", "rng", "ink"))
+    orng = OUT.ranges(ob).get(o.key)
+    zb = L.z + (float(rng[0]) * s if rng else 0.0)
+    zt = L.z + (float(rng[1]) * s if rng and rng[1] > rng[0] else 12.0 * u)
+    bx0, bx1 = x1 + 0.8 * u, x1 + 1.4 * u
+    if orng is None:  # this run has no such output
+        _text(f"{prefix}_ColorBarTitle", coll, ob.name, f"{o.label}: not in this run",
+              (bx0, y, zt + 0.7 * u), 0.75 * u, ink, align_y="BOTTOM")
+        return
+    _quad_mesh(f"{prefix}_ColorBar", coll, ob.name, [(bx0, bx1, zb, zt, y)],
+               NG.ensure_field_colorbar_material(o), attr=(o.norm_attr, [(0.0, 1.0)]))
+    th = 0.04 * u
+    marks = [(OUT.position(o, v, orng), txt) for v, txt in OUT.ticks(o, orng, st.colorbar_ticks)]
+    marks = [(p, t) for p, t in marks if -1e-6 <= p <= 1 + 1e-6]
+    z_of = lambda p: zb + p * (zt - zb)  # noqa: E731
+    _quad_mesh(f"{prefix}_ColorBarTicks", coll, ob.name,
+               [(bx1, bx1 + 0.3 * u, z_of(p) - th, z_of(p) + th, y) for p, _ in marks], ink)
+    for i, (p, txt) in enumerate(marks):
+        _text(f"{prefix}_Tick{i}", coll, ob.name, txt, (bx1 + 0.45 * u, y, z_of(p)), 0.7 * u, ink)
+    _text(f"{prefix}_ColorBarTitle", coll, ob.name, o.title,
+          (bx0, y, zt + 0.7 * u), 0.75 * u, ink, align_y="BOTTOM")
+
+
 def _build_colorbar(ob, mode, coll, prefix, fr) -> None:
     """Colour bar, ticks, labels and title for Color By ``mode`` into ``coll``."""
     st = ob.lemlab_legend
     L, s, u, x1, y, rng, ink = (fr[k] for k in ("L", "s", "u", "x1", "y", "rng", "ink"))
-    field = P.FIELD_BY_MODE.get(mode)
-    if field is not None and ob.get(f"ll_{field.key}_stats"):
+    field = P.DISPLAY_BY_MODE.get(mode)
+    if field is not None and P.is_output(field):
+        _build_output_colorbar(ob, field, coll, prefix, fr)
+    elif field is not None and ob.get(f"ll_{field.key}_stats"):
         # Parameter map: bar spans the same height as the elevation axis (or a fixed height
         # before any run); ticks are parameter values, not heights.
         umin, umax = float(ob[f"ll_{field.key}_stats"][0]), float(ob[f"ll_{field.key}_stats"][1])
@@ -357,9 +386,13 @@ def color_mode(ob) -> str:
 def _legend_key(ob) -> str:
     """What the legend depends on besides its own settings: colour mode and map ranges."""
     mode = color_mode(ob)
-    field = P.FIELD_BY_MODE.get(mode)
-    stats = ob.get(f"ll_{field.key}_stats") if field else None
-    srange = [round(float(stats[0]), 6), round(float(stats[1]), 6)] if stats else None
+    field = P.DISPLAY_BY_MODE.get(mode)
+    if field is not None and P.is_output(field):
+        r = OUT.ranges(ob).get(field.key)
+        srange = [float(f"{x:.4g}") for x in r] if r else None
+    else:
+        stats = ob.get(f"ll_{field.key}_stats") if field else None
+        srange = [round(float(stats[0]), 6), round(float(stats[1]), 6)] if stats else None
     layers = render_layer_modes(ob)
     extra = ""
     if layers:
@@ -374,10 +407,14 @@ def _legend_key(ob) -> str:
 def _on_depsgraph(scene, depsgraph=None):
     if _BUSY:
         return
-    for ob in scene.objects:
-        if ob.type == "MESH" and ob.get("ll_is_landscape") and "ll_legend_key" in ob:
-            if _legend_key(ob) != ob.get("ll_legend_key"):
-                rebuild(ob)
+    # Collect first: rebuilding deletes and creates legend objects, which would
+    # invalidate an iteration over scene.objects.
+    names = [o.name for o in scene.objects
+             if o is not None and o.type == "MESH" and o.get("ll_is_landscape") and "ll_legend_key" in o]
+    for name in names:
+        ob = bpy.data.objects.get(name)
+        if ob is not None and _legend_key(ob) != ob.get("ll_legend_key"):
+            rebuild(ob)
 
 
 def register():

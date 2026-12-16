@@ -56,7 +56,31 @@ def migrate() -> list[str]:
             done.append(f"{ob.name}: legend settings moved")
     if done:
         print("[LEMlab] upgraded file from Landlab Toolkit: " + "; ".join(done))
+    upgrade_node_groups()
     return done
+
+
+def upgrade_node_groups() -> None:
+    """Rebuild LEMlab node groups and the terrain material in this file if they were made
+    by an older version (new inputs, Color By modes, fields, outputs). Each rebuild keeps
+    modifier values by input name; groups already current are left alone."""
+    from . import fields
+    from . import node_groups as NG
+    data = bpy.data
+    steps = (
+        (NG.MODEL_GROUP, data.node_groups, NG.ensure_model_group),
+        (NG.TERRAIN_GROUP, data.node_groups, NG.ensure_terrain_group),
+        (NG.MATERIAL, data.materials, NG.ensure_material),
+        (fields.NOISE_GROUP, data.node_groups, fields.ensure_noise_group),
+        (fields.IMAGE_GROUP, data.node_groups, fields.ensure_image_group),
+    )
+    for name, collection, ensure in steps:
+        if collection.get(name) is None:
+            continue
+        try:
+            ensure()
+        except Exception as exc:  # never block loading a file
+            print(f"[LEMlab] could not upgrade {name}: {exc}")
 
 
 @persistent

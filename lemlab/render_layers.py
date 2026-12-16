@@ -37,7 +37,7 @@ OVERRIDE = "ll_color_override"
 MODE_KEY = "ll_exr_mode"
 TERRAIN_KEY = "ll_exr_terrain"
 
-MODE_INDEX = {"Elevation": 0, **{f.color_mode: k for k, f in enumerate(P.FIELDS_SPEC, start=1)}}
+MODE_INDEX = P.MODE_INDEX
 
 
 def _layer_name(label: str) -> str:

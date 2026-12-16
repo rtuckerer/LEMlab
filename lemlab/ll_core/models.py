@@ -34,9 +34,9 @@ from landlab.core.model import Model
 
 from .cache import FrameWriter, frame_times
 from .grids import EDGES, apply_open_edges, grid_spacing
-from .processes import LAYERS, NONE, ROLES, Process, check_compatible, process_class
+from .processes import LAYERS, NONE, ROLES, OutputInfo, Process, check_compatible, process_class
 
-TOOLKIT_VERSION = "0.11.0"
+TOOLKIT_VERSION = "0.12.0"
 
 
 def raster_grid_params(rows: int, cols: int, dx: float, open_edges=("south",)) -> dict:
@@ -268,6 +268,19 @@ class LandscapeModel(ToolkitModel):
         "ll_erosion_rate": "m/yr",
         "flow__receiver_node": "node id",
     }
+
+    #: Display info for the outputs every LandscapeModel caches (processes add their own).
+    BASE_OUTPUTS: ClassVar[tuple[OutputInfo, ...]] = (
+        OutputInfo("ll_erosion_rate", "erosion", "Erosion Rate", "mm/yr", scale=1.0e3, mapping="diverging",
+                   palette="Blue-White-Red",
+                   description="Uplift minus rise of the surface since the previous frame. "
+                               "Red = net erosion, blue = net deposition"),
+        OutputInfo("drainage_area", "area", "Drainage Area", "km²", scale=1.0e-6, mapping="log",
+                   palette="Blues", reverse=True, clip=(0.0, 100.0),
+                   description="Area draining through each node (log scale): the river network"),
+        OutputInfo("topographic__steepest_slope", "slope", "Slope", "m/m", palette="Inferno",
+                   description="Steepest downhill gradient"),
+    )
 
     @classmethod
     def from_params(cls, params=None):

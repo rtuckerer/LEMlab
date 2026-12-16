@@ -93,6 +93,30 @@ class FieldInfo:
 
 
 @dataclass(frozen=True)
+class OutputInfo:
+    """How a cached output field is shown in Blender (Color By, colour bar, presets).
+
+    The colour scale spans the whole run, so a colour means the same value in
+    every frame. ``mapping``:
+      linear     value range = [clip_lo, clip_hi] percentiles over all frames
+      log        log10 of positive values; zero/negative values get the lowest colour
+      diverging  symmetric around 0: [-m, +m] with m = largest |clipped value|
+    ``fixed`` overrides the range, e.g. (0, 1) for a fraction.
+    """
+    field: str  # cached grid field
+    key: str  # short id: attribute ll_<key>_norm, object property ranges
+    label: str  # "Soil Thickness"
+    units: str  # UI units shown in the legend
+    scale: float = 1.0  # field value x scale = UI units
+    mapping: str = "linear"  # linear | log | diverging
+    palette: str = "Viridis"  # palettes.PRESETS name
+    reverse: bool = False  # flip the palette
+    clip: tuple = (1.0, 99.0)  # percentiles of core-node values
+    fixed: tuple | None = None  # (lo, hi) in UI units, overrides clip
+    description: str = ""
+
+
+@dataclass(frozen=True)
 class ProcessParam:
     key: str  # landlab keyword (SI units inside the model)
     ui_key: str  # unique key in the Blender parameter table
@@ -119,6 +143,7 @@ class Process:
     PROVIDES: ClassVar[tuple[str, ...]] = ()
     REQUIRES: ClassVar[tuple[str, ...]] = ()
     CACHE_FIELDS: ClassVar[dict[str, str]] = {}
+    OUTPUTS: ClassVar[tuple[OutputInfo, ...]] = ()  # display info for (some of) CACHE_FIELDS
     GROUND: ClassVar[str] = SURFACE  # SURFACE or LAYERS (see above)
 
     def __init__(self, grid, params: Mapping[str, Any], *,
@@ -268,6 +293,11 @@ class LinearDiffusion(Process):
         self.diffuser.run_one_step(dt)
 
 
+SOIL_THICKNESS = OutputInfo(
+    "soil__depth", "soil", "Soil Thickness", "m", palette="Earth", reverse=True,
+    description="Loose material over bedrock: soil on hillslopes, gravel in channels")
+
+
 def _stable_substeps(grid, diffusivity, dt: float, factor: float = 0.2) -> tuple[int, float]:
     """Number and length of explicit diffusion sub-steps: dt_sub <= factor * dx^2 / D_max."""
     from .grids import grid_spacing
@@ -312,6 +342,15 @@ class GravelBedrock(Process):
         "bedrock__exposure_fraction": "-",
         "bedload_sediment__volume_outflux": "m^3/yr",
     }
+    OUTPUTS = (
+        SOIL_THICKNESS,
+        OutputInfo("bedrock__exposure_fraction", "exposure", "Bedrock Exposure", "-", palette="Magma",
+                   fixed=(0.0, 1.0),
+                   description="Fraction of the bed that is bare rock: 0 = buried in gravel, 1 = bare"),
+        OutputInfo("bedload_sediment__volume_outflux", "bedload", "Bedload Flux", "m³/yr", mapping="log",
+                   palette="Viridis", clip=(5.0, 100.0),
+                   description="Gravel volume leaving each node per year (log scale)"),
+    )
     PARAMS = (
         ProcessParam("plucking_coefficient", "pluck", "Plucking Coefficient (1e-4/m)", 1.0, si=1.0e-4,
                      max=1.0e4,
@@ -368,6 +407,12 @@ class SoilCreep(Process):
                    "(ExponentialWeatherer + DepthDependentDiffuser). Supplies sediment to rivers")
     REQUIRES = ("soil__depth", "bedrock__elevation")
     CACHE_FIELDS = {"soil__depth": "m", "soil_production__rate": "m/yr"}
+    OUTPUTS = (
+        SOIL_THICKNESS,
+        OutputInfo("soil_production__rate", "soilprod", "Soil Production", "mm/yr", scale=1.0e3,
+                   palette="Greens", reverse=True,
+                   description="Rate bedrock turns into soil (fastest where soil is thin)"),
+    )
     PARAMS = (
         ProcessParam("soil_diffusivity", "Ds", "Soil Diffusivity D (m²/yr)", 0.01, max=10.0,
                      description="Creep diffusivity where soil is thick: flux = -D S (1 - exp(-H / H*)). "

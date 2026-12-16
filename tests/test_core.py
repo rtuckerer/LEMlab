@@ -152,6 +152,18 @@ def test_processes_can_be_switched_off():
                        40.0, atol=0.6)  # uplift only: 40 kyr x 1 mm/yr (+ start roughness)
 
 
+def test_output_declarations():
+    """Every output a model or process declares for display is one it actually caches."""
+    from ll_core import PROCESSES
+    for o in LandscapeModel.BASE_OUTPUTS:
+        assert o.field in LandscapeModel.BASE_CACHE_FIELDS, o.field
+        assert o.mapping in ("linear", "log", "diverging"), o.key
+    for cls in PROCESSES.values():
+        for o in cls.OUTPUTS:
+            assert o.field in cls.CACHE_FIELDS, (cls.KEY, o.field)
+            assert o.mapping in ("linear", "log", "diverging"), (cls.KEY, o.key)
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

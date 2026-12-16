@@ -34,12 +34,14 @@ MATERIAL = "LL Elevation"
 COLORBAR_MATERIAL = "LL Colorbar"
 INK_MATERIAL = "LL Legend Ink"
 PAPER_MATERIAL = "LL Legend Paper"
-TERRAIN_VERSION = 7
+TERRAIN_VERSION = 8
 COLORMAP_VERSION = 1
-MATERIAL_VERSION = 6
+MATERIAL_VERSION = 8
 
 COLOR_MODES = (("Elevation", "Colour by elevation (m)"),) + tuple(
-    (f.color_mode, f"Colour by the {f.label.lower()} map the model uses ({f.units})") for f in P.FIELDS_SPEC
+    (f.color_mode, f"Input: the {f.label.lower()} map the model uses ({f.units})") for f in P.FIELDS_SPEC
+) + tuple(
+    (o.color_mode, f"Output: {o.description} ({o.units})") for o in P.OUTPUTS_SPEC
 )
 WALLS = ("North", "East", "South", "West")
 
@@ -488,8 +490,24 @@ def ensure_terrain_group() -> bpy.types.NodeTree:
     cm = N.new("GeometryNodeStoreNamedAttribute"); cm.data_type = "FLOAT"; cm.domain = "POINT"
     cm.location = (650, 0); cm.inputs["Name"].default_value = "ll_color_mode"
     L.new(ss.outputs[0], cm.inputs["Geometry"]); L.new(ms.outputs[0], cm.inputs["Value"])
-    L.new(cm.outputs[0], go.inputs[0])
-    go.location = (850, 0)
+    geo = cm.outputs[0]
+    # --- pack every display's 0..1 value four to a colour attribute (ll_disp_<n>), so the
+    #     material reads a few attributes instead of one per display (GPU shaders can read
+    #     only ~15 mesh attributes). Missing attributes read as 0.
+    for pk in range(n_packs()):
+        cc = N.new("FunctionNodeCombineColor"); cc.location = (700, -300 - 250 * pk)
+        for ch, d in enumerate(P.DISPLAYS[4 * pk:4 * pk + 4]):
+            na_ = N.new("GeometryNodeInputNamedAttribute"); na_.data_type = "FLOAT"
+            na_.location = (500, -250 - 250 * pk - 60 * ch)
+            na_.inputs["Name"].default_value = d.norm_attr
+            L.new(na_.outputs["Attribute"], cc.inputs[ch])
+        sp_ = N.new("GeometryNodeStoreNamedAttribute"); sp_.data_type = "FLOAT_COLOR"; sp_.domain = "POINT"
+        sp_.location = (900 + 150 * pk, 0); sp_.inputs["Name"].default_value = f"ll_disp_{pk}"
+        sp_.label = "Packed display values for the material"
+        L.new(geo, sp_.inputs["Geometry"]); L.new(cc.outputs[0], sp_.inputs["Value"])
+        geo = sp_.outputs[0]
+    L.new(geo, go.inputs[0])
+    go.location = (1100 + 150 * n_packs(), 0)
     ng.interface.items_tree["Color By"].default_value = COLOR_MODES[0][0]
     ng["ll_version"] = f"{TERRAIN_VERSION}:{P.FIELDS_SIG}"
 
@@ -544,6 +562,11 @@ def _fresh_material(name, version):
     return mat, True
 
 
+def n_packs() -> int:
+    """Number of ll_disp_<n> colour attributes holding the display values (4 per attribute)."""
+    return (len(P.DISPLAYS) + 3) // 4
+
+
 def ensure_material() -> bpy.types.Material:
     """Terrain material: shared colormap + channel overlay, lit (shows relief)."""
     cmap = ensure_colormap_group()
@@ -572,7 +595,7 @@ def ensure_material() -> bpy.types.Material:
     mix = M.new("ShaderNodeMix"); mix.data_type = "RGBA"; mix.location = (300, 50)
     mix.inputs[7].default_value = (0.05, 0.25, 0.85, 1.0)
     K.new(az.outputs["Fac"], grp.inputs[0])
-    # Color By (set on LL Terrain): ll_color_mode 0 = elevation, k = FIELDS_SPEC[k-1]
+    # Color By (set on LL Terrain): ll_color_mode 0 = elevation, k = P.DISPLAYS[k-1]
     amode = M.new("ShaderNodeAttribute"); amode.location = (-500, 700)
     amode.attribute_type, amode.attribute_name = "GEOMETRY", "ll_color_mode"
     # Per-view-layer override (EXR render layers): view layer property ll_color_override
@@ -592,11 +615,19 @@ def ensure_material() -> bpy.types.Material:
     K.new(on.outputs[0], md.inputs[0]); K.new(d.outputs[0], md.inputs[1])
     K.new(amode.outputs["Fac"], mode.inputs[0]); K.new(md.outputs[0], mode.inputs[1])
     color_out = grp.outputs[0]
-    for k, f in enumerate(P.FIELDS_SPEC, start=1):
-        af = M.new("ShaderNodeAttribute"); af.location = (-500, 450 + 250 * k)
-        af.attribute_type, af.attribute_name = "GEOMETRY", f.norm_attr
+    packs, seps = {}, {}
+    for k, f in enumerate(P.DISPLAYS, start=1):
+        pk, ch = divmod(k - 1, 4)  # value packed by LL Terrain into ll_disp_<pk>, channel ch
+        if pk not in packs:
+            a = M.new("ShaderNodeAttribute"); a.location = (-900, 450 + 1000 * pk)
+            a.attribute_type, a.attribute_name = "GEOMETRY", f"ll_disp_{pk}"
+            sep = M.new("ShaderNodeSeparateColor"); sep.location = (-700, 450 + 1000 * pk)
+            K.new(a.outputs["Color"], sep.inputs[0])
+            packs[pk], seps[pk] = a, sep
+        src = packs[pk].outputs["Alpha"] if ch == 3 else seps[pk].outputs[ch]
         fg = M.new("ShaderNodeGroup"); fg.node_tree = ensure_field_colormap_group(f); fg.location = (-250, 450 + 250 * k)
-        K.new(af.outputs["Fac"], fg.inputs[0])
+        fg.label = f.label
+        K.new(src, fg.inputs[0])
         eq = M.new("ShaderNodeMath"); eq.operation = "COMPARE"; eq.location = (-250, 700 + 250 * k)
         eq.inputs[1].default_value = float(k); eq.inputs[2].default_value = 0.5
         K.new(mode.outputs[0], eq.inputs[0])
@@ -604,7 +635,15 @@ def ensure_material() -> bpy.types.Material:
         K.new(eq.outputs[0], cm.inputs["Factor"]); K.new(color_out, cm.inputs[6]); K.new(fg.outputs[0], cm.inputs[7])
         color_out = cm.outputs[2]
     K.new(aa.outputs["Fac"], lg.inputs[0]); K.new(lg.outputs[0], gt.inputs[0])
-    K.new(gt.outputs[0], mix.inputs["Factor"]); K.new(color_out, mix.inputs[6])
+    # The blue channel overlay is for elevation and input maps; model outputs show
+    # channels themselves (and the overlay would hide them).
+    first_out = len(P.FIELDS_SPEC) + 1
+    not_out = M.new("ShaderNodeMath"); not_out.operation = "LESS_THAN"; not_out.location = (100, -350)
+    not_out.inputs[1].default_value = first_out - 0.5
+    K.new(mode.outputs[0], not_out.inputs[0])
+    ov = M.new("ShaderNodeMath"); ov.operation = "MULTIPLY"; ov.location = (200, -250)
+    K.new(gt.outputs[0], ov.inputs[0]); K.new(not_out.outputs[0], ov.inputs[1])
+    K.new(ov.outputs[0], mix.inputs["Factor"]); K.new(color_out, mix.inputs[6])
     K.new(mix.outputs[2], bsdf.inputs["Base Color"]); K.new(bsdf.outputs[0], out.inputs[0])
     return mat
 
@@ -618,7 +657,7 @@ def ensure_field_colormap_group(field) -> bpy.types.ShaderNodeTree:
         ng = bpy.data.node_groups.new(field.colormap, "ShaderNodeTree")
     ng.nodes.clear()
     ng.interface.clear()
-    ng.description = f"{field.label} map preview colours. Input is {field.norm_attr} (0 = lowest, 1 = highest)."
+    ng.description = f"{field.label} colours. Input is {field.norm_attr} (0 = lowest, 1 = highest)."
     ng.interface.new_socket(name="Value", in_out="INPUT", socket_type="NodeSocketFloat")
     ng.interface.new_socket(name="Color", in_out="OUTPUT", socket_type="NodeSocketColor")
     gi = ng.nodes.new("NodeGroupInput"); gi.location = (-400, 0)

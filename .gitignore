@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- LEMlab
+# Simulation caches, renders and Blender backups are generated, not source.
+ll_cache/
+rerun_output/
+renders/
+*.blend1
+*.blend2

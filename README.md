@@ -1,4 +1,4 @@
-# LEMlab for Blender (v0.12.0)
+# LEMlab for Blender (v0.12.1)
 
 **LEMlab** builds landscape evolution models (LEMs) from components of
 [Landlab](https://landlab.csdms.io), runs them from Blender and plays them back as an animation:
@@ -194,6 +194,13 @@ Three model parameters can vary from node to node. Each one's map is
 | Diffusivity | Hillslope Diffusivity D | `ll_D_factor` | `ll_D_value` | m²/yr | `model.processes.hillslope.linear_diffusivity` (Linear Diffusion) |
 | Plucking | Plucking Coefficient | `ll_pluck_factor` | `ll_pluck_value` | 1e-4/m | `model.processes.fluvial.plucking_coefficient` (Gravel-Bedrock) |
 | Soil Diffusivity | Soil Diffusivity D | `ll_Ds_factor` | `ll_Ds_value` | m²/yr | `model.processes.hillslope.soil_diffusivity` (Soil Creep) |
+
+**Fields follow the processes.** Each field belongs to one process (Erodibility K to Stream
+Power, Plucking Coefficient to Gravel-Bedrock, Soil Diffusivity to Soil Creep…). When you
+switch process, field modifiers aimed at the old one's parameters stop having any effect.
+The Spatial Fields panel lists them under the unused field, with a button to point them at
+the equivalent parameter of the selected process (Erodibility → Plucking, Diffusivity → Soil
+Diffusivity), keeping their noise or image settings. Run also warns about them.
 
 The field list comes from the processes: a process parameter declared with a `FieldInfo`
 (see *Adding a process*) gets all of this automatically. A field whose process is not
@@ -621,7 +628,10 @@ Source: <https://github.com/rtuckerer/LEMlab> (MIT licence).
    cmd /c mklink /J "$env:APPDATA\Blender Foundation\Blender\5.2\scripts\addons\lemlab" "C:\Users\<you>\dev\LEMlab\lemlab"
    ```
    Enable **LEMlab** in Preferences > Add-ons. Edits in the repository are what Blender
-   loads; restart Blender (or disable and re-enable the add-on) to pick them up.
+   loads. To pick up a new version, untick and re-tick LEMlab (or restart Blender):
+   LEMlab clears all its modules from Python's cache when it is switched off, so the
+   files on disk are loaded fresh. (Before v0.12.1 only the top-level file reloaded,
+   so a toggle could leave old code running under a new version number.)
 
 ## Development
 

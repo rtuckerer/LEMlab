@@ -164,6 +164,11 @@ class LEMLAB_OT_run(bpy.types.Operator):
         fields.ensure_noise_group()  # migrates v0.6 uplift-noise modifiers
         maps = fields.evaluate_fields(ob)
         active = P.active_fields(values)
+        active_labels = {f.label for f in active}
+        for m in fields._field_modifiers(ob):
+            if fields.is_field_modifier(m) and m.show_viewport and fields.noise_target(m) not in active_labels:
+                warnings.append(f"'{m.name}' shapes {fields.noise_target(m)}, which the selected processes "
+                                f"do not use (see Spatial Fields)")
         for f in P.FIELDS_SPEC:
             path = os.path.join(cache_abs, "inputs", f.file)
             if f not in active:  # its process is not selected
@@ -522,6 +527,42 @@ class LEMLAB_OT_color_by(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def equivalent_field(field, values):
+    """The field of the currently selected process that plays ``field``'s part
+    (same role, e.g. Erodibility K -> Plucking Coefficient), or None."""
+    if not field.process:
+        return None
+    cls = P.active_process(values, field.role)
+    if cls is None:
+        return None
+    return next((f for f in P.FIELDS_SPEC if f.process == cls.KEY), None)
+
+
+class LEMLAB_OT_retarget_field(bpy.types.Operator):
+    """Make this field modifier shape another parameter (its noise / image settings are kept)"""
+
+    bl_idname = "lemlab.retarget_field"
+    bl_label = "Retarget Field"
+    bl_options = {"REGISTER", "UNDO"}
+    name: bpy.props.StringProperty()
+    target: bpy.props.StringProperty()
+
+    def execute(self, context):
+        ob = landscape(context)
+        m = ob.modifiers.get(self.name) if ob else None
+        if m is None or not fields.is_field_modifier(m):
+            return {"CANCELLED"}
+        for s in P.input_sockets(m.node_group):
+            if s.name == "Target":
+                P.set_modifier_input(m, s.identifier, self.target)
+        old = next((f for f in P.FIELDS_SPEC if f.label in m.name), None)
+        if old is not None:
+            m.name = m.name.replace(old.label, self.target)
+        ob.update_tag()
+        self.report({"INFO"}, f"{m.name} now shapes {self.target}")
+        return {"FINISHED"}
+
+
 _MODE_ITEMS: list = []  # kept alive: Blender needs dynamic enum items to persist
 
 
@@ -686,10 +727,21 @@ class LEMLAB_PT_fields(bpy.types.Panel):
 
         if unused:
             col = layout.column()
-            col.active = False
             for f in unused:
                 proc = P.PROCESSES[f.process]
-                col.label(text=f"{f.label}: needs {proc.LABEL}", icon="DOT")
+                orphans = [m for m in noise if fields.noise_target(m) == f.label]
+                row = col.row()
+                row.active = bool(orphans)
+                row.label(text=f"{f.label}: needs {proc.LABEL}", icon="ERROR" if orphans else "DOT")
+                alt = equivalent_field(f, values)
+                for m in orphans:
+                    box = col.box()
+                    box.label(text=m.name, icon="MODIFIER")
+                    box.label(text="has no effect with these processes")
+                    if alt is not None:
+                        op = box.operator(LEMLAB_OT_retarget_field.bl_idname,
+                                          text=f"Use it for {alt.label} instead", icon="FORWARD")
+                        op.name, op.target = m.name, alt.label
         layout.operator(LEMLAB_OT_preview_grid.bl_idname, icon="MESH_GRID")
         layout.label(text="Noise / Image add field modifiers. Any modifier")
         layout.label(text="above LEMlab Model that writes")
@@ -961,6 +1013,7 @@ CLASSES = (
     LEMLAB_OT_colormap_reverse,
     LEMLAB_OT_color_by,
     LEMLAB_OT_color_by_menu,
+    LEMLAB_OT_retarget_field,
     LEMLAB_OT_exr_setup,
     LEMLAB_OT_exr_remove,
     LEMLAB_OT_exr_render,

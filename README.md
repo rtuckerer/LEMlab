@@ -1,4 +1,4 @@
-# LEMlab for Blender (v0.12.1)
+# LEMlab for Blender (v0.13.0)
 
 **LEMlab** builds landscape evolution models (LEMs) from components of
 [Landlab](https://landlab.csdms.io), runs them from Blender and plays them back as an animation:
@@ -607,7 +607,30 @@ lemlab/
   README.md
 ```
 
-## Installation
+## Installing a release (for colleagues)
+
+Download the zip for your machine and drag it onto Blender, or use **Edit → Preferences →
+Get Extensions → (▾ menu) Install from Disk**. Landlab comes inside the zip; nothing else to
+install, no internet needed.
+
+| Zip | Machine | Blender |
+|---|---|---|
+| `lemlab-<version>-macos-x64-blender4.5.zip` | Intel Mac, macOS 13 or later | 4.5 LTS |
+| `lemlab-<version>-windows-x64-blender5.2.zip` | Windows 64-bit | 5.2 or later |
+
+Then open the 3D View sidebar (**N**) → **LEMlab** → **Set Up**. If you also run LEMlab from a
+git checkout (below), enable only one of the two in a given Blender.
+
+**Building the zips:** `pip install uv`, then `python tools/build_extension.py` (all targets)
+or name one, e.g. `python tools/build_extension.py macos-x64-blender4.5`. Output goes to
+`dist/`. Each zip carries the add-on plus the wheels for Landlab and its dependencies, resolved
+for that Blender's Python and NumPy (Blender 4.5: Python 3.11, NumPy 1.26, Landlab 2.11;
+Blender 5.2: Python 3.13, NumPy 2.3, Landlab 2.12). Landlab 2.11 lacks the `Model` framework
+LEMlab builds on, so a copy of landlab 2.12's (MIT) ships in `ll_core/_landlab_model` and is used
+only when needed. `tests/blender_smoke.py` exercises the whole add-on headless in any Blender
+from 4.5 (`blender -b --factory-startup --python tests/blender_smoke.py`).
+
+## Installation (development checkout)
 
 Source: <https://github.com/rtuckerer/LEMlab> (MIT licence).
 

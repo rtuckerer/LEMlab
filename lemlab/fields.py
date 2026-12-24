@@ -173,7 +173,7 @@ def _build_noise_group(ng) -> bpy.types.NodeTree:
         for src, dst in (("Detail (octaves)", "Detail"), ("Roughness (0-1)", "Roughness"),
                          ("Lacunarity (×)", "Lacunarity"), ("Distortion", "Distortion")):
             L.new(gi.outputs[src], nz.inputs[dst])
-        L.new(nz.outputs["Factor"], sw.inputs[1 + k])
+        L.new(nz.outputs[0], sw.inputs[1 + k])  # "Fac" (4.x) / "Factor" (5.x)
     ng.interface.items_tree["Noise Type"].default_value = NOISE_TYPES[0][0]
 
     # normalise to 0..1 over the grid, contrast, then map to [min, max]

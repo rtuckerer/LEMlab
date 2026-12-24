@@ -5,8 +5,8 @@ See README.md in this folder for usage and design.
 
 bl_info = {
     "name": "LEMlab",
-    "version": (0, 12, 1),
-    "blender": (5, 2, 0),
+    "version": (0, 13, 0),
+    "blender": (4, 5, 0),
     "location": "3D View > Sidebar > LEMlab; Modifiers > LEMlab Model",
     "description": "Landscape evolution models in Blender, built on Landlab: run, animate and present them as attribute-driven terrain",
     "category": "Object",

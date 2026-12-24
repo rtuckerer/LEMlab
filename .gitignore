@@ -229,3 +229,7 @@ rerun_output/
 renders/
 *.blend1
 *.blend2
+
+# --- builds
+build/
+dist/

@@ -178,7 +178,10 @@ def ensure_group() -> bpy.types.NodeTree:
 
     # 2. resample (evaluates the Bézier shape into evenly spaced points)
     rs = node("GeometryNodeResampleCurve", -750, 0)
-    rs.inputs["Mode"].default_value = "Length"
+    if "Mode" in rs.inputs:  # Blender 5.x: a menu input
+        rs.inputs["Mode"].default_value = "Length"
+    else:  # Blender 4.x: a node property
+        rs.mode = "LENGTH"
     L.new(tilt0.outputs[0], rs.inputs["Curve"])
     L.new(gi.outputs["Drape Spacing (m)"], rs.inputs["Length"])
 

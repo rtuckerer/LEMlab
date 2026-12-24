@@ -30,13 +30,16 @@ from typing import Any, ClassVar
 import numpy as np
 import landlab
 from landlab.components import FlowAccumulator
-from landlab.core.model import Model
+try:  # landlab >= 2.12
+    from landlab.core.model import Model
+except ImportError:  # landlab 2.11 (Blender 4.5 / Python 3.11): bundled copy of the same code
+    from ._landlab_model.model import Model
 
 from .cache import FrameWriter, frame_times
 from .grids import EDGES, apply_open_edges, grid_spacing
 from .processes import LAYERS, NONE, ROLES, OutputInfo, Process, check_compatible, process_class
 
-TOOLKIT_VERSION = "0.12.0"
+TOOLKIT_VERSION = "0.13.0"
 
 
 def raster_grid_params(rows: int, cols: int, dx: float, open_edges=("south",)) -> dict:

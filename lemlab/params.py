@@ -347,9 +347,22 @@ def _modifier_input(mod, identifier):
         if sock is not None and hasattr(sock, "value"):
             return sock.value
     try:
-        return mod[identifier]
+        v = mod[identifier]
     except (KeyError, TypeError):
         return None
+    items = _menu_items(mod, identifier)
+    if items and isinstance(v, int) and not isinstance(v, bool):  # 4.x menu: stored as the item's number
+        return next((name for name, num in items if num == v), v)
+    return v
+
+
+def _menu_items(mod, identifier) -> list[tuple[str, int]]:
+    """Blender 4.x: (name, number) of a menu input's items, from its ID-property UI data."""
+    try:
+        data = mod.id_properties_ui(identifier).as_dict()
+    except (TypeError, KeyError, AttributeError):
+        return []
+    return [(it[0], it[-1]) for it in data.get("items") or ()]
 
 
 def set_modifier_input(mod, identifier, value) -> None:
@@ -358,8 +371,15 @@ def set_modifier_input(mod, identifier, value) -> None:
     sock = getattr(props.inputs, identifier, None) if props is not None and hasattr(props, "inputs") else None
     if sock is not None and hasattr(sock, "value"):
         sock.value = value
-    else:
-        mod[identifier] = value
+        return
+    if isinstance(value, str):
+        items = _menu_items(mod, identifier)
+        if items:  # 4.x menu: store the item's number
+            num = next((n for name, n in items if name == value), None)
+            if num is None:
+                raise TypeError(f"menu item {value!r} not found in {[name for name, _ in items]}")
+            value = num
+    mod[identifier] = value
 
 
 def input_sockets(node_group) -> list:
